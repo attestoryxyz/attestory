@@ -141,7 +141,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         uuid: detail.info.uuid,
         rdns,
         name: detail.info.name,
-        icon: detail.info.icon,
+        // The wallet standard asks for a data: picture; the page loads no picture from another host.
+        icon: detail.info.icon?.startsWith("data:image/") ? detail.info.icon : "",
         provider: detail.provider,
         unsupported: UNSUPPORTED_WALLETS[rdns] ?? null,
       });

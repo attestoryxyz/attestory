@@ -5,11 +5,12 @@ import { DIRECT, aggregateKey, isAggregate } from "@/lib/netkey";
  * Fixed-window counters.
  *
  * With a store (Redis in production) every counter is a store key with its
- * own TTL, shared by all server instances. If the store fails, the request is
- * refused: the routes behind these limits need the store anyway.
+ * own TTL, shared by all server instances. If the store fails, this process
+ * counts by itself until the store answers again: a broken store must not
+ * refuse every visitor, and no route is ever left without a limit.
  *
- * Without any store (a local run, or the RPC relay deployed without Redis)
- * counters live in this process: per instance and best-effort. Memory has a
+ * Without any store (a local run) or while it fails, counters live in this
+ * process: per instance and best-effort. Memory has a
  * hard cap: 80% for leaf keys, 20% for pinned entries (aggregates and
  * "direct") in a separate map. Pinned entries are never evicted inside their
  * window; leaves are, lowest count among the oldest first, so evicting a leaf
@@ -92,16 +93,15 @@ function memoryAdd(k: string, units: number, windowSec: number, pinned: boolean)
 }
 
 /**
- * Adds units to one counter. With a store, the store is the only source of
- * truth: if it fails the request is refused (fail closed). Memory counts only
- * when no store is configured at all.
+ * Adds units to one counter: in the store when it answers, else in the memory
+ * of this process, with the same budget. Never uncounted.
  */
 async function add(store: Store | null, k: string, units: number, windowSec: number, pinned: boolean): Promise<number | null> {
   if (store) {
     try {
       return await store.incrByEx(k, units, windowSec + 5);
     } catch {
-      return Infinity;
+      // counted below
     }
   }
   return memoryAdd(k, units, windowSec, pinned);

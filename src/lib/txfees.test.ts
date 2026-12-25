@@ -48,6 +48,7 @@ test("a wallet without enough ETH for gas is stopped before it opens", () => {
   const msg = gasShortfall("0x0", f, "Robinhood Chain");
   assert.ok(msg);
   assert.match(msg!, /^This wallet has 0 ETH on Robinhood Chain; this step needs about 0\.0000\d+ ETH for gas/);
+  assert.match(msg!, /Checking a service still works without ETH\.$/);
   assert.equal(gasShortfall(need - 1n, f, "Robinhood Chain") !== null, true);
   assert.equal(gasShortfall(need, f, "Robinhood Chain"), null);
   assert.equal(gasShortfall(`0x${(need * 2n).toString(16)}`, f, "Robinhood Chain"), null);

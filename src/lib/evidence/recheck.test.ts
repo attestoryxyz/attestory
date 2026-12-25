@@ -17,7 +17,7 @@ const io = (json: unknown, over: Partial<CheckIo> = {}): CheckIo => ({
   fetchReport: async (url) => ({ url, status: 200, json, bytes: 10, sha256: "00", ms: 5, via: "browser" }),
   intelLists: lists,
   declaration: async () => null,
-  repo: async (r) => ({ repo: r, exists: true, licence: "MIT", licenceFile: "LICENSE", pushedAt: null }),
+  repo: async (r) => ({ repo: r, exists: true, licence: "MIT", licenceFile: "LICENSE", pushedAt: null, readAt: 0 }),
   ...over,
 });
 const make = async (json: unknown, over?: Partial<CheckIo>) => JSON.parse(evidenceText(await runCheck({ host: "service.example.org", url: "https://service.example.org/r?nonce={nonce}", repo: "a/b" }, io(json, over)))) as CheckResult;

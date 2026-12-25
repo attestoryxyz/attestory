@@ -69,7 +69,7 @@ export const tooLarge = () => NextResponse.json({ error: "Request body too large
  * every given key. Each key counts separately.
  */
 export async function allow(store: Store | null, bucket: string, keys: string[], max: number, windowSec: number) {
-  // spend() falls back to an in-process counter when the store fails: never open.
+  // spend() counts in this process while the store fails: neither open nor closed to everybody.
   const results = await Promise.all(keys.map((k) => spend(store, bucket, k, 1, max, windowSec)));
   return results.every(Boolean);
 }

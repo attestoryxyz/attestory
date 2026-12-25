@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { InfoIcon } from "@/components/site/Icons";
 import { useWallet } from "@/components/wallet/WalletProvider";
 import { browserIo } from "@/lib/browserIo";
-import { declarationFile, declarationHashes, isDomain, readDeclaration, WELL_KNOWN, type Declaration, type MeasurementSet } from "@/lib/evidence/declaration";
+import { addSet, declarationFile, declarationHashes, isDomain, MAX_SETS, readDeclaration, WELL_KNOWN, type Declaration, type MeasurementSet } from "@/lib/evidence/declaration";
 import { targetFromUrl } from "@/components/check/Checker";
 import { RegistryPanel } from "./RegistryPanel";
 import { useWrite, WriteButton, WriteStatus } from "./useWrite";
@@ -16,15 +16,16 @@ export function DeclareForm() {
   const [domain, setDomain] = useState("");
   const [endpoints, setEndpoints] = useState("");
   const [repo, setRepo] = useState("");
-  const [regs, setRegs] = useState<Record<string, string>>({});
+  const [sets, setSets] = useState<MeasurementSet[]>([{}]);
+  const [skipLast, setSkipLast] = useState(false);
   const [reading, setReading] = useState<string | null>(null);
   const [site, setSite] = useState<{ state: "same" | "other" | "none" | "failed"; why?: string } | null>(null);
   const [round, setRound] = useState(0);
   const w = useWrite(() => setRound((n) => n + 1));
 
   const d = domain.trim().toLowerCase();
-  const set = Object.fromEntries(NAMES.filter((n) => regs[n]?.trim()).map((n) => [n, regs[n].trim().toLowerCase()])) as MeasurementSet;
-  const draft = { version: 1, domain: d, endpoints: endpoints.split(/\s+/).filter(Boolean), measurements: Object.keys(set).length ? [set] : [], repo: repo.trim() || null, addresses: address ? [address.toLowerCase()] : [] };
+  const filled = sets.map((s) => Object.fromEntries(NAMES.filter((n) => s[n]?.trim()).map((n) => [n, s[n]!.trim().toLowerCase()])) as MeasurementSet).filter((s) => Object.keys(s).length);
+  const draft = { version: 1, domain: d, endpoints: endpoints.split(/\s+/).filter(Boolean), measurements: filled, repo: repo.trim() || null, addresses: address ? [address.toLowerCase()] : [] };
   const key = JSON.stringify(draft);
   const parsed = useMemo(() => (isDomain(d) ? readDeclaration(JSON.parse(key), d) : { ok: false as const, why: "Write the domain in lower case, without https:// or a path." }), [key, d]);
   const value: Declaration | null = parsed.ok ? parsed.value : null;
@@ -41,8 +42,10 @@ export function DeclareForm() {
       const r = await runCheck(t.target, browserIo());
       if (!r.registers) return setReading("No verified Intel TDX report at the first address, so there is nothing to copy.");
       const { mrtd, rtmr0, rtmr1, rtmr2, rtmr3 } = r.registers;
-      setRegs({ mrtd, rtmr0, rtmr1, rtmr2, rtmr3 });
-      setReading("Copied from the verified report. Declare them only if they are what you meant to run.");
+      const added = addSet(sets, { mrtd, rtmr0, rtmr1, rtmr2, ...(skipLast ? {} : { rtmr3 }) });
+      if (!added.ok) return setReading(`${added.why} Nothing was added.`);
+      setSets(added.sets);
+      setReading(`Copied from the verified report as set ${added.sets.length}. Declare it only if it is what you meant to run.`);
     } catch {
       setReading("The report could not be read.");
     }
@@ -76,18 +79,33 @@ export function DeclareForm() {
             <label className="label" htmlFor="d-repo">Source repository (optional)</label>
             <input id="d-repo" className="field" placeholder="https://github.com/owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} autoComplete="off" spellCheck={false} />
           </div>
-          <fieldset>
+          <fieldset className="min-w-0">
             <legend className="label">Fingerprints of the code you run (optional, 96 hex characters each)</legend>
-            <button type="button" className="btn btn-line mb-3" onClick={readLive} disabled={!draft.endpoints.length || reading === "Reading the report"}>Copy them from the live report</button>
+            <p className="hint !mb-3 !mt-0" data-testid="rtmr3-note">RTMR3 can differ between machines, and after a restart, even when they run the same application. If several machines answer at your address, add one set for each. Or leave RTMR3 out: a card then says it was not compared, and because RTMR3 is often the one that covers the application, the result shows less.</p>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button type="button" className="btn btn-line" onClick={readLive} disabled={!draft.endpoints.length || reading === "Reading the report"} data-testid="copy-live">Copy a set from the live report</button>
+              <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={skipLast} onChange={(e) => setSkipLast(e.target.checked)} className="h-4 w-4 accent-[var(--brand)]" data-testid="skip-rtmr3" /> without RTMR3</label>
+            </div>
             {reading ? <p className="hint !mb-3 !mt-0" role="status">{reading}</p> : null}
-            <div className="grid gap-2">
-              {NAMES.map((n) => (
-                <label key={n} className="grid gap-1 sm:grid-cols-[72px_minmax(0,1fr)] sm:items-center">
-                  <span className="text-[13px] font-medium">{n.toUpperCase()}</span>
-                  <input className="field mono" value={regs[n] ?? ""} onChange={(e) => setRegs({ ...regs, [n]: e.target.value })} autoComplete="off" spellCheck={false} />
-                </label>
+            <div className="grid gap-5">
+              {sets.map((s, k) => (
+                <div key={k} className="grid gap-2" role="group" aria-label={`Fingerprint set ${k + 1}`} data-testid={`set-${k + 1}`}>
+                  {sets.length > 1 ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[14px] font-medium">Set {k + 1}</span>
+                      <button type="button" className="link text-[14px]" onClick={() => setSets(sets.filter((_, i) => i !== k))} data-testid={`remove-set-${k + 1}`}>Remove set {k + 1}</button>
+                    </div>
+                  ) : null}
+                  {NAMES.map((n) => (
+                    <label key={n} className="grid gap-1 sm:grid-cols-[72px_minmax(0,1fr)] sm:items-center">
+                      <span className="text-[13px] font-medium">{n.toUpperCase()}</span>
+                      <input className="field mono" value={s[n] ?? ""} onChange={(e) => setSets(sets.map((x, i) => (i === k ? { ...x, [n]: e.target.value } : x)))} autoComplete="off" spellCheck={false} />
+                    </label>
+                  ))}
+                </div>
               ))}
             </div>
+            <button type="button" className="btn btn-line mt-3" onClick={() => setSets([...sets, {}])} disabled={sets.length >= MAX_SETS} data-testid="add-set">Add another set</button>
           </fieldset>
         </div>
       </section>

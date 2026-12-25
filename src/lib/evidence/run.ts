@@ -12,6 +12,7 @@ import { collateralKey, parseTdx, readLog, verifyTdx, type Collateral, type LogR
  */
 
 export type Answer = {
+  /** The address that really answered, after any redirect. */
   url: string;
   status: number;
   json: unknown;
@@ -22,7 +23,16 @@ export type Answer = {
 };
 
 /** `licence` is the type GitHub recognises; `licenceFile` is set whenever GitHub finds a licence file, recognised or not. */
-export type RepoAnswer = { repo: string; exists: boolean; licence: string | null; licenceFile: string | null; pushedAt: string | null };
+export type RepoAnswer = {
+  repo: string;
+  exists: boolean;
+  licence: string | null;
+  licenceFile: string | null;
+  pushedAt: string | null;
+  /** When GitHub said this, in seconds. `stale`: GitHub could not be asked again now, so this is its earlier answer. */
+  readAt: number;
+  stale?: true;
+};
 /** Intel's standard lists, its newest patch lists, and its signed list of rounds. The last two are null when they could not be read. */
 export type IntelLists = { collateral: Collateral; newest: PatchLists | null; rounds: SignedList | null; readAt: number };
 
@@ -54,6 +64,8 @@ export type CheckResult = {
   via: "browser" | "server" | null;
   nonce: string | null;
   answer: { status: number; bytes: number; sha256: string; ms: number } | null;
+  /** The host that answered after any redirect. A report from a host other than `host` is never read. Files from before 25 Dec 2026 lack it. */
+  answeredBy: string | null;
   quote: string | null;
   registers: Registers | null;
   intel: { fmspc: string; ca: string; standard: ListSays | null; newest: ListSays | null } | null;
@@ -67,6 +79,14 @@ export type CheckResult = {
 };
 
 const short = (s: string, n = 16) => (s.length > 2 * n + 1 ? `${s.slice(0, n)}…${s.slice(-n)}` : s);
+/** Host of an address in one form, or null when it is not an address. */
+export function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, "") || null;
+  } catch {
+    return null;
+  }
+}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 200);
 
 /** Does the signed report data carry the nonce, as it is or hashed? Both halves are looked at. */
@@ -95,24 +115,46 @@ async function madeFromNonce(nonce: string): Promise<string[]> {
   return [...out, toHex(utf8(nonce))];
 }
 
-/**
- * Finds a named key inside the signed report data: as it is (32 bytes), as a zero-padded address (20 bytes), or its SHA-256.
- * Our own random value never counts: not itself, not a part or a hash of it, and not the half of the report data that holds it.
- */
-export async function keyIn(reportData: string, keys: ClaimedKey[], nonce: string | null): Promise<{ key: ClaimedKey; how: string } | null> {
+/** The halves of the report data that can hold a key, and a test for our own random value coming back in any form. */
+async function keyPlaces(reportData: string, nonce: string | null) {
   const ours = nonce ? await madeFromNonce(nonce) : [];
-  const halves = [reportData.slice(0, 64), reportData.slice(64, 128)].filter((h) => !ours.some((o) => o.includes(h)));
-  if (ours.includes(reportData)) return null;
-  const real = keys.filter((k) => looksLikeKey(k.value) && !ours.some((o) => o.includes(k.value) || k.value.includes(o)));
-  for (const key of real) {
-    if (key.value.length === 64 && halves.includes(key.value)) return { key, how: "the key itself" };
-    if (key.value.length === 40 && halves.includes(key.value.padEnd(64, "0"))) return { key, how: "the address, padded with zeros" };
+  const halves = ours.includes(reportData) ? [] : [reportData.slice(0, 64), reportData.slice(64, 128)].filter((h) => !ours.some((o) => o.includes(h)));
+  return { halves, isOurs: (v: string) => ours.some((o) => o.includes(v) || v.includes(o)) };
+}
+
+/** How a value sits in the report data: as it is (32 bytes), as a zero-padded address (20 bytes), or as its SHA-256. */
+async function placeOf(halves: string[], value: string): Promise<string | null> {
+  if (value.length === 64 && halves.includes(value)) return "the key itself";
+  if (value.length === 40 && halves.includes(value.padEnd(64, "0"))) return "the address, padded with zeros";
+  return halves.includes(toHex(await digest("SHA-256", fromHex(value)))) ? "the SHA-256 of the key" : null;
+}
+
+type Bound = { key: ClaimedKey; how: string };
+/**
+ * Sorts the keys an answer names by whether the signed report data holds them. Our own random value never counts: not itself, not a
+ * part or a hash of it, and not the half of the report data that holds it.
+ */
+export async function sortKeys(reportData: string, keys: ClaimedKey[], nonce: string | null): Promise<{ bound: Bound[]; unbound: ClaimedKey[] }> {
+  const { halves, isOurs } = await keyPlaces(reportData, nonce);
+  const bound: Bound[] = [];
+  const unbound: ClaimedKey[] = [];
+  for (const key of keys) {
+    if (isOurs(key.value)) continue;
+    const how = looksLikeKey(key.value) ? await placeOf(halves, key.value) : null;
+    if (how) bound.push({ key, how });
+    else unbound.push(key);
   }
-  for (const key of real) {
-    const h = toHex(await digest("SHA-256", fromHex(key.value)));
-    if (halves.includes(h)) return { key, how: "the SHA-256 of the key" };
-  }
-  return null;
+  // The key itself or its address is the plainest evidence, so it is named before a hash.
+  bound.sort((a, b) => Number(a.how.startsWith("the SHA")) - Number(b.how.startsWith("the SHA")));
+  return { bound, unbound };
+}
+
+export const keyIn = async (reportData: string, keys: ClaimedKey[], nonce: string | null): Promise<Bound | null> => (await sortKeys(reportData, keys, nonce)).bound[0] ?? null;
+
+/** The wallet address that belongs to an uncompressed public key, or null for any other value. */
+function addressOf(value: string): string | null {
+  const raw = value.length === 130 && value.startsWith("04") ? value.slice(2) : value.length === 128 ? value : null;
+  return raw ? keccak256(fromHex(raw)).slice(-40) : null;
 }
 
 /** Items 4 and 5 from the signed report data. The check and the evidence file reader both use these. */
@@ -126,10 +168,21 @@ export async function judgeNonce(regs: Registers, nonce: string): Promise<ItemRe
 }
 
 export async function judgeKey(regs: Registers, keys: ClaimedKey[], nonce: string | null): Promise<ItemResult & { key: ClaimedKey | null }> {
-  const bound = await keyIn(regs.reportData, keys, nonce);
-  if (bound) return { state: "found", key: bound.key, note: `The signed report data holds ${bound.how}.`, facts: [["Field in the answer", bound.key.field], ["Key", bound.key.value]] };
+  const { bound, unbound } = await sortKeys(regs.reportData, keys, nonce);
+  // A public key and its address say the same thing; when one of the two is signed, the other is not a stray value.
+  const pair = (a: string, b: string) => addressOf(a) === b || addressOf(b) === a;
+  const through = unbound.filter((k) => bound.some((b) => pair(k.value, b.key.value)));
+  const loose = unbound.filter((k) => !through.includes(k));
+  const line = (list: ClaimedKey[]) => list.map((k) => `${k.field} ${short(k.value, 8)}`).join("; ");
+  const more: [string, string][] = [...(through.length ? [["Tied through its address", line(through)] as [string, string]] : []), ...(loose.length ? [["Not found in the signed data", line(loose)] as [string, string]] : [])];
+  const names = [...new Set(loose.map((k) => k.field))].join(", ");
+  const [first] = bound;
+  if (first) {
+    const rest = loose.length ? ` ${loose.length} other ${loose.length === 1 ? "value" : "values"} the answer names as keys ${loose.length === 1 ? "was" : "were"} not found in it in a form this checklist knows: ${names}.` : "";
+    return { state: "found", key: first.key, note: `The signed report data holds ${first.how}.${rest}`, facts: [["Field in the answer", first.key.field], ["Key", first.key.value], ...more] };
+  }
   if (keys.length === 0) return { state: "not_found", key: null, note: "The answer names no public key in a field this checklist knows." };
-  return { state: "not_found", key: null, note: "None of the values the answer names as a key is a key inside the signed report data in a form this checklist knows. The random value we sent does not count as a key.", facts: [["Values named as keys", String(keys.length)]] };
+  return { state: "not_found", key: null, note: "None of the values the answer names as a key is a key inside the signed report data in a form this checklist knows. The random value we sent does not count as a key.", facts: [["Values named as keys", String(keys.length)], ...more] };
 }
 
 /** Runs the quote against Intel's standard lists (items 2 and 3) and its newest patch lists (item 3). */
@@ -180,6 +233,7 @@ export async function runCheck(target: Target, io: CheckIo): Promise<CheckResult
     via: null,
     nonce: null,
     answer: null,
+    answeredBy: null,
     quote: null,
     registers: null,
     intel: null,
@@ -197,10 +251,12 @@ export async function runCheck(target: Target, io: CheckIo): Promise<CheckResult
     try {
       const r = await io.repo(repo);
       const facts: [string, string][] = [["Repository", `github.com/${r.repo}`], ["Where this link comes from", from]];
+      if (r.readAt) facts.push(["GitHub was asked", new Date(r.readAt * 1000).toISOString()]);
+      const old = r.stale ? " GitHub could not be asked again just now, so this is its earlier answer, from the time below." : "";
       if (!r.exists) return set("source", { state: "not_found", note: `github.com/${repo} was looked up and does not answer publicly.`, facts });
       facts.push(["Last push", r.pushedAt ?? "—"], ["Licence file", r.licenceFile ?? "none found by GitHub"]);
-      if (!r.licenceFile) return set("source", { state: "not_found", note: "The repository is public. GitHub finds no licence file in it.", facts });
-      set("source", { state: "found", note: `${r.licence ? `Public repository with a licence file, recognised by GitHub as ${r.licence}.` : "Public repository with a licence file. GitHub does not recognise the licence's type, so read the file itself."} This does not show that this source is what runs.`, facts });
+      if (!r.licenceFile) return set("source", { state: "not_found", note: `The repository is public. GitHub finds no licence file in it.${old}`, facts });
+      set("source", { state: "found", note: `${r.licence ? `Public repository with a licence file, recognised by GitHub as ${r.licence}.` : "Public repository with a licence file. GitHub does not recognise the licence's type, so read the file itself."} This does not show that this source is what runs.${old}`, facts });
     } catch (e) {
       set("source", { state: "not_checked", note: `The repository could not be read: ${why(e)}` });
     }
@@ -213,12 +269,24 @@ export async function runCheck(target: Target, io: CheckIo): Promise<CheckResult
     return out;
   };
 
+  // A redirect can end at a service that has nothing to do with the host that was asked, and a report does not name a host.
+  const asked = target.host.toLowerCase().replace(/\.$/, "");
+  const moved = (a: Answer) => {
+    const by = hostOf(a.url);
+    return by === asked ? null : (by ?? "an unreadable address");
+  };
+
   const nonce = toHex(io.random(32));
   let answer: Answer;
   try {
     let url = target.url;
     if (target.pick) {
       const list = await io.fetchReport(target.pick.url);
+      const other = moved(list);
+      if (other) {
+        set("endpoint", { state: "not_checked", note: `The service's list was served by another host, ${other}, so nothing was picked from it.` });
+        return finish();
+      }
       const rows = (list.json as Record<string, unknown> | null)?.[target.pick.list];
       const row = Array.isArray(rows) ? rows.find((r) => JSON.stringify(r).includes(target.pick!.where)) : null;
       const id = row && typeof row === "object" ? (row as Record<string, unknown>)[target.pick.id] : null;
@@ -241,10 +309,17 @@ export async function runCheck(target: Target, io: CheckIo): Promise<CheckResult
   out.answer = { status: answer.status, bytes: answer.bytes, sha256: answer.sha256, ms: Math.round(answer.ms) };
   const answerFacts: [string, string][] = [
     ["Address read", out.url],
+    ...(answer.url && answer.url !== out.url && hostOf(answer.url) ? [["Redirected to", answer.url.slice(0, 600)] as [string, string]] : []),
     ["Read by", answer.via === "browser" ? "your browser, directly" : "the ATTESTORY server"],
     ["Answer", `HTTP ${answer.status}, ${answer.bytes.toLocaleString("en-US")} bytes, ${(answer.ms / 1000).toFixed(1)} s`],
     ["SHA-256 of the answer", answer.sha256],
   ];
+  out.answeredBy = hostOf(answer.url);
+  const other = moved(answer);
+  if (other) {
+    set("endpoint", { state: "not_checked", note: `${target.host} passed the request on to another host, ${other}. What that host answers is not credited to ${target.host}, so its answer was not examined. To check ${other}, paste its own address.`, facts: answerFacts });
+    return finish();
+  }
   if (answer.status === 401 || answer.status === 403) {
     set("endpoint", { state: "not_checked", note: `The address asks for an account or a key (HTTP ${answer.status}), so nothing could be read.`, facts: answerFacts });
     return finish();
@@ -328,12 +403,14 @@ export async function runCheck(target: Target, io: CheckIo): Promise<CheckResult
   const regFacts: [string, string][] = [["MRTD", regs.mrtd], ["RTMR0", regs.rtmr0], ["RTMR1", regs.rtmr1], ["RTMR2", regs.rtmr2], ["RTMR3", regs.rtmr3]];
   if (out.log) {
     regFacts.push(["Event log", `${out.log.events} entries, ${out.log.replays ? "replays to the signed registers" : "does not replay to the signed registers"}`]);
+    if (out.log.composeHash || out.log.composeNote) regFacts.push(["Application hash in the log", out.log.composeHash ?? out.log.composeNote!]);
     if (out.log.composeMatches !== null) regFacts.push(["Application description", out.log.composeMatches ? `matches the logged hash ${short(out.log.composeHash!, 10)}` : "does not match the logged hash"]);
   }
   try {
     const d = await io.declaration(target.host);
     out.declared = d ? d.measurements : null;
-    set("measurements", { ...judgeMeasurements(out.declared, regs), facts: regFacts });
+    const judged = judgeMeasurements(out.declared, regs);
+    set("measurements", { ...judged, facts: [...regFacts, ...(judged.facts ?? [])] });
   } catch (e) {
     set("measurements", { state: "not_checked", note: `The declaration could not be read: ${why(e)}`, facts: regFacts });
   }

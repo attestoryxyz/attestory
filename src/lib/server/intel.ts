@@ -118,6 +118,8 @@ export type IntelStats = {
   /** Number of Intel's standard list, the one the table below is counted from. */
   standard: number;
   levels: { tdxModule: number; status: string; date: string; advisories: number }[];
+  /** Different advisories. Intel repeats the same one at every older level, so the levels cannot be added up. */
+  advisories: number;
   advisoriesByDate: { date: string; count: number }[];
   issued: string;
   nextUpdate: string;
@@ -130,9 +132,11 @@ type TcbInfo = {
   tdxModuleIdentities?: { id: string; tcbLevels: { tcb: { isvsvn: number }; tcbDate: string; tcbStatus: string; advisoryIDs?: string[] }[] }[];
 };
 
+export const distinctAdvisories = (levels: { advisoryIDs?: string[] }[]) => new Set(levels.flatMap((l) => l.advisoryIDs ?? [])).size;
+
 /** Numbers for the "Intel platform" card, all counted from Intel's own lists. */
 export async function intelStats(fmspc: string): Promise<IntelStats> {
-  const key = `intelstats:v2:${fmspc}`;
+  const key = `intelstats:v3:${fmspc}`;
   const hit = await cacheGet(key);
   if (hit) return JSON.parse(hit) as IntelStats;
   return single(key, async () => {
@@ -148,6 +152,7 @@ export async function intelStats(fmspc: string): Promise<IntelStats> {
       families: (JSON.parse(fam.body.toString("utf8")) as unknown[]).length,
       standard: listNumber(lists.collateral.tcb_info),
       levels,
+      advisories: distinctAdvisories(moduleLevels),
       advisoriesByDate: levels.map((l) => ({ date: l.date, count: l.advisories })).sort((a, b) => a.date.localeCompare(b.date)),
       issued: info.issueDate,
       nextUpdate: info.nextUpdate,

@@ -17,7 +17,6 @@ export function IntelCard({ initial }: { initial: IntelStats | null }) {
   const { data, error } = useJson<IntelStats>("/api/intel", 600_000, initial);
   const ev = data?.events ?? [];
   const adv = data?.advisoriesByDate ?? [];
-  const total = adv.reduce((a, b) => a + b.count, 0);
   return (
     <section className="card" data-reveal data-testid="card-intel" style={{ "--d": "80ms" } as React.CSSProperties}>
       <div className="card-head">
@@ -32,7 +31,7 @@ export function IntelCard({ initial }: { initial: IntelStats | null }) {
         <Kpi label="Newest patch round" value={data ? String(ev[ev.length - 1]?.number ?? 0) : "—"} tail={ev.length ? `latest ${ev[ev.length - 1].date}` : undefined}>
           <AreaChart name="Intel patch rounds over time" points={ev.map((e) => ({ x: day(e.date), y: e.number, label: e.date, value: `Round ${e.number}` }))} hi={ev.length ? `Round ${ev[ev.length - 1].number}` : ""} lo={ev.length ? `Round ${ev[0].number}, ${ev[0].date}` : ""} empty={error ? "Intel's list could not be read right now" : "Reading Intel's list"} />
         </Kpi>
-        <Kpi label="Advisories" note="TDX module" value={data ? String(total) : "—"} tail={data ? `over ${adv.length} levels` : undefined}>
+        <Kpi label="Advisories" note="TDX module" value={data ? String(data.advisories) : "—"} tail={data ? `different, over ${adv.length} levels` : undefined}>
           <AreaChart name="Advisories by module level date" points={adv.map((e) => ({ x: day(e.date), y: e.count, label: e.date, value: `${e.count} advisories` }))} hi={adv.length ? String(Math.max(...adv.map((a) => a.count))) : ""} lo={adv.length ? String(Math.min(...adv.map((a) => a.count))) : ""} empty={error ? "Intel's list could not be read right now" : "Reading Intel's list"} />
         </Kpi>
       </div>

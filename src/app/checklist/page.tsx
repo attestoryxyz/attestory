@@ -14,7 +14,7 @@ const FAQ = [
   { q: "Why is there no score?", a: "A number would mix things that cannot be added up. A missing licence and a broken signature are not the same kind of fact." },
   { q: "What if a service says its card is wrong?", a: "It can publish a declaration on its own domain, declare the same address in the registry, and answer the report there. The report and the answer stay side by side." },
   { q: "Who can write reports?", a: "Anyone with a wallet. The site shows the team's reports first and all others in their own tab, each with its address." },
-  { q: "Does a check use or test the service itself?", a: "No. It reads the public report address once with ordinary GET requests, and one declaration file on the same domain." },
+  { q: "Does a check use or test the service itself?", a: "No. It reads the public report address with ordinary GET requests, for one listed service after reading its public list of models, and one declaration file on the same domain." },
 ];
 
 export default function ChecklistPage() {

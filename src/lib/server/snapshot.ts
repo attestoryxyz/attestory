@@ -26,11 +26,14 @@ export const serverIo: CheckIo = {
     const d = await readWellKnown(domain);
     return d.found ? d.value : null;
   },
-  repo: readRepo,
+  repo: (name) => readRepo(name, null),
 };
 
-/** One line of history: time, result bits, answer time in ms, and a short fingerprint of the signed registers. */
-export type HistoryPoint = { t: number; b: string; ms: number | null; f: string | null };
+/**
+ * One line of history: time, result bits, answer time in ms, a short fingerprint of the signed registers, and the application hash
+ * from an event log that replays to them. `c` is null when the report gave none, and missing in rows from before it was kept.
+ */
+export type HistoryPoint = { t: number; b: string; ms: number | null; f: string | null; c?: string | null };
 export type Row = { id: string; host: string; at: number; bits: string; kind: CheckResult["kind"]; ms: number | null; result: CheckResult };
 
 const print = (r: CheckResult) => (r.registers ? [r.registers.mrtd, r.registers.rtmr0, r.registers.rtmr1, r.registers.rtmr2, r.registers.rtmr3].map((x) => x.slice(0, 12)).join(".") : null);
@@ -39,7 +42,7 @@ async function check(s: Service): Promise<Row> {
   const result = await runCheck(targetOf(s), serverIo);
   const row: Row = { id: s.id, host: s.host, at: Math.floor(Date.parse(result.checkedAt) / 1000), bits: bitsOf(result).toString(), kind: result.kind, ms: result.answer?.ms ?? null, result };
   await cacheSet(`row:v2:${s.id}`, JSON.stringify(row), KEEP_SEC);
-  await pushHistory(`hist:v2:${s.id}`, JSON.stringify({ t: row.at, b: row.bits, ms: row.ms, f: print(result) } satisfies HistoryPoint), HISTORY_KEEP);
+  await pushHistory(`hist:v2:${s.id}`, JSON.stringify({ t: row.at, b: row.bits, ms: row.ms, f: print(result), c: result.log?.composeHash ?? null } satisfies HistoryPoint), HISTORY_KEEP);
   return row;
 }
 
@@ -78,14 +81,68 @@ export function sameKey(all: (Row | null)[], id: string): { id: string; host: st
 }
 
 export type Change = { id: string; host: string; at: number; what: string };
-/** Differences between two checks in a row: a changed fingerprint or a changed item. Newest first. */
-export function changesIn(id: string, host: string, h: HistoryPoint[]): Change[] {
-  const out: Change[] = [];
-  let lastPrint: string | null = null;
+export type Compared = {
+  /** Newest first. */
+  changes: Change[];
+  /** Times only RTMR3 differed while the application hash was the same: another machine, or the same one after a restart. */
+  otherMachine: number;
+  /** Times only RTMR3 differed and at least one of the two checks has no application hash, so nobody can say why. */
+  unclear: number;
+};
+const REGS = ["MRTD", "RTMR0", "RTMR1", "RTMR2", "RTMR3"];
+
+/**
+ * Compares each check with the one before it. Fingerprints alone do not show new code: RTMR3 also measures which machine answered,
+ * and several machines can sit behind one address. The application hash tells the two apart. The other registers do not depend on the
+ * machine's identity, so a difference there is always listed, and so is a service that stops giving its application hash.
+ */
+export function compareHistory(id: string, host: string, h: HistoryPoint[]): Compared {
+  const out: Compared = { changes: [], otherMachine: 0, unclear: 0 };
+  const add = (at: number, what: string) => out.changes.push({ id, host, at, what });
+  let last: HistoryPoint | null = null;
+  /** The newest application hash seen so far: checks without one in between must not hide that it changed. */
+  let known: string | null = null;
   h.forEach((p, i) => {
-    if (p.f && lastPrint && p.f !== lastPrint) out.push({ id, host, at: p.t, what: "Signed fingerprints changed" });
-    if (p.f) lastPrint = p.f;
-    if (i && p.b !== h[i - 1].b) out.push({ id, host, at: p.t, what: "Result changed" });
+    if (p.f) {
+      if (last?.f) {
+        const before = last.f.split(".");
+        const off = REGS.filter((_, k) => p.f!.split(".")[k] !== before[k]);
+        const base = off.some((r) => r !== "RTMR3");
+        // null: the check looked and got none. Rows from before 25 Dec 2026 have no field at all, which says nothing.
+        const lost = Boolean(last.c) && p.c === null;
+        if (p.c && known && p.c !== known) add(p.t, `Application changed: compose hash ${known.slice(0, 8)} to ${p.c.slice(0, 8)}`);
+        else if (base && p.c && last.c) add(p.t, `Same application, different system fingerprints (${off.join(", ")})`);
+        else if (base) add(p.t, `Signed fingerprints changed (${off.join(", ")}), application hash ${lost ? "no longer" : "not"} available`);
+        else if (lost) add(p.t, "Application hash no longer available");
+        else if (off.length && p.c && last.c) out.otherMachine++;
+        else if (off.length) out.unclear++;
+      }
+      last = p;
+      known = p.c ?? known;
+    }
+    if (i && p.b !== h[i - 1].b) add(p.t, "Result changed");
   });
-  return out.reverse();
+  out.changes.reverse();
+  return out;
+}
+
+export const CHANGES_SHOWN = 12;
+export type Summary = {
+  /** The newest differences, at most CHANGES_SHOWN of `changesTotal`. */
+  changes: Change[];
+  changesTotal: number;
+  /** All checks the differences were counted from. */
+  checksTotal: number;
+  /** Fingerprint differences that are not counted as changes, per service. */
+  notCounted: { id: string; host: string; otherMachine: number; unclear: number }[];
+};
+export function summarise(list: { id: string; host: string; history: HistoryPoint[] }[]): Summary {
+  const all = list.map((r) => ({ id: r.id, host: r.host, ...compareHistory(r.id, r.host, r.history) }));
+  const changes = all.flatMap((r) => r.changes).sort((a, b) => b.at - a.at);
+  return {
+    changes: changes.slice(0, CHANGES_SHOWN),
+    changesTotal: changes.length,
+    checksTotal: list.reduce((n, r) => n + r.history.length, 0),
+    notCounted: all.filter((r) => r.otherMachine || r.unclear).map(({ id, host, otherMachine, unclear }) => ({ id, host, otherMachine, unclear })),
+  };
 }

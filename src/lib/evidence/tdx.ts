@@ -104,11 +104,18 @@ export function verifyTdx(raw: Uint8Array, collateral: Collateral, nowSecs: numb
 export type LogEvent = { imr: number; event_type: number; digest: string; event: string; event_payload: string };
 const RUNTIME_EVENT = 0x08000001;
 
+/** Every field has the kind the replay needs. The replay and `composeOf` must read the same rows, so nothing is converted on the way. */
+function wellFormed(e: LogEvent | null): e is LogEvent {
+  if (!e || typeof e !== "object" || !Number.isInteger(e.imr) || e.imr < 0 || e.imr > 3 || !Number.isInteger(e.event_type)) return false;
+  if (typeof (e.digest ?? "") !== "string") return false;
+  return e.event_type !== RUNTIME_EVENT || (typeof e.event === "string" && typeof (e.event_payload ?? "") === "string");
+}
+
 /** Replays an event log into the four runtime registers: each register is SHA-384 over its previous value and the next digest. */
 export async function replayLog(events: LogEvent[]): Promise<string[]> {
   const regs = [0, 1, 2, 3].map(() => new Uint8Array(48));
   for (const e of events) {
-    if (!(e.imr >= 0 && e.imr <= 3)) throw new Error("Unknown register in the event log");
+    if (!wellFormed(e)) throw new Error("Unreadable row in the event log");
     let d = fromHex(e.digest ?? "");
     if (e.event_type === RUNTIME_EVENT) {
       // For runtime events the digest is recomputed from the name and payload, so a wrong label cannot hide behind a right digest.
@@ -127,16 +134,55 @@ export async function replayLog(events: LogEvent[]): Promise<string[]> {
   return regs.map(toHex);
 }
 
-export type LogResult = { replays: boolean; events: number; composeHash: string | null; composeMatches: boolean | null; images: string[] };
+export type LogResult = {
+  replays: boolean;
+  events: number;
+  /** SHA-256 of the application description, as the measured log states it. Null when the log cannot vouch for one. */
+  composeHash: string | null;
+  /** Why a hash that the log names was not used. */
+  composeNote: string | null;
+  composeMatches: boolean | null;
+  images: string[];
+};
+
+/**
+ * dstack writes the application hash to RTMR3 at boot, between "system-preparing" and "boot-mr-done". Its own code reads it only from
+ * the rows before "system-ready", because whatever comes later is written by the application. Here the first of the two markers ends it.
+ */
+const BOOT_DONE = "boot-mr-done";
+const BOOT_ENDS = [BOOT_DONE, "system-ready"];
+const APP_HASH = "compose-hash";
+
+/**
+ * The application hash from an event log. Only a runtime event's digest covers its name and payload; for every other type the text
+ * next to the digest is free, so one such row in RTMR3 could be the real application hash under another name. The application can add
+ * rows of its own after boot, and two rows would leave a choice to whoever sent the log.
+ */
+function composeOf(events: LogEvent[], replays: boolean): { hash: string | null; note: string | null } {
+  const no = (why: string) => ({ hash: null, note: `Not used: ${why}` });
+  const rows = events.filter((e) => e?.event === APP_HASH);
+  if (!replays) return rows.length ? no("the log does not replay to the signed registers.") : { hash: null, note: null };
+  const app = events.filter((e) => e.imr === 3);
+  // The digest covers "name:payload", so a payload that starts with a colon could be moved into the name.
+  if (app.some((e) => e.event_type !== RUNTIME_EVENT || e.event.startsWith(`${APP_HASH}:`))) return no("the log has a row for RTMR3 whose name is not tied to its digest, so the application hash could be hidden in it.");
+  if (rows.length === 0) return { hash: null, note: null };
+  if (rows.length > 1) return no("the log names more than one application hash.");
+  const [e] = rows;
+  const hash = typeof e.event_payload === "string" ? e.event_payload.toLowerCase() : "";
+  if (e.event_type !== RUNTIME_EVENT || e.imr !== 3 || !/^[0-9a-f]{64}$/.test(hash)) return no("the application hash in the log is not tied to its digest.");
+  if (!app.some((x) => x.event === BOOT_DONE)) return no("the log does not say where the boot part ends.");
+  if (app.indexOf(e) > app.findIndex((x) => BOOT_ENDS.includes(x.event))) return no("the application hash was written after the boot part, where the application can write rows itself.");
+  return { hash, note: null };
+}
 
 /** Compares the event log and the application description that came with a quote to the registers in the signed quote. */
 export async function readLog(eventLog: string, appCompose: string | null, registers: Registers): Promise<LogResult> {
   const events = JSON.parse(eventLog) as LogEvent[];
   if (!Array.isArray(events) || events.length > 2_000) throw new Error("Unreadable event log");
-  const regs = await replayLog(events);
-  const replays = regs.every((r, i) => r === registers[`rtmr${i}` as "rtmr0"]);
-  const composeHash = events.find((e) => e.imr === 3 && e.event === "compose-hash")?.event_payload ?? null;
+  const regs = events.every(wellFormed) ? await replayLog(events) : null;
+  const replays = regs !== null && regs.every((r, i) => r === registers[`rtmr${i}` as "rtmr0"]);
+  const { hash: composeHash, note: composeNote } = composeOf(events, replays);
   const composeMatches = composeHash && appCompose ? toHex(await digest("SHA-256", utf8(appCompose))) === composeHash : null;
   const images = composeMatches && appCompose ? [...new Set([...appCompose.matchAll(/image:\s*\\?"?([\w./:-]+@sha256:[0-9a-f]{64})/g)].map((m) => m[1]))] : [];
-  return { replays, events: events.length, composeHash, composeMatches, images };
+  return { replays, events: events.length, composeHash, composeNote, composeMatches, images };
 }

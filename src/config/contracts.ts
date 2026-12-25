@@ -50,7 +50,7 @@ export const POWERS: string[] = [
   "Only an address that has declared for a domain can answer reports about that domain, at most eight times per report.",
   "Only the reporter can point an old report to a newer one. The old one stays readable.",
   "Anyone can publish a further checklist. A published checklist can never change.",
-  "The contract cannot receive or hold ETH or tokens.",
+  "The contract has no function to take or return funds. Do not send ETH or tokens to it: they would be stuck there.",
 ];
 
 /** Team transactions shown on /evidence once they exist: hash and what it shows. Gas is read from each receipt, never typed. */

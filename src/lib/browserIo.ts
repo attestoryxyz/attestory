@@ -30,7 +30,8 @@ async function directly(url: string): Promise<Answer> {
   try {
     json = JSON.parse(new TextDecoder().decode(bytes));
   } catch {}
-  return { url, status: res.status, json, bytes: bytes.length, sha256: toHex(await digest("SHA-256", bytes)), ms, via: "browser" };
+  // res.url is the address after redirects; the check compares its host with the one that was asked.
+  return { url: res.url || url, status: res.status, json, bytes: bytes.length, sha256: toHex(await digest("SHA-256", bytes)), ms, via: "browser" };
 }
 
 async function own<T>(path: string): Promise<T> {

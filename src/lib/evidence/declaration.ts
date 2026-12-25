@@ -17,6 +17,7 @@ export type Declaration = {
   addresses: string[];
 };
 
+export const MAX_SETS = 20;
 export const WELL_KNOWN = "/.well-known/attestory.json";
 
 /** Same rule as the contract: lower-case letters, digits, hyphens inside labels, at least one dot, 4 to 253 characters. */
@@ -42,7 +43,7 @@ export function readDeclaration(json: unknown, domain: string): { ok: true; valu
   if (j.version !== 1) return bad("\"version\" must be 1.");
   if (j.domain !== domain) return bad(`"domain" must be ${domain}.`);
   if (!Array.isArray(j.endpoints) || j.endpoints.length === 0 || j.endpoints.length > 10 || !j.endpoints.every(httpsUrl)) return bad("\"endpoints\" must list 1 to 10 https addresses.");
-  if (!Array.isArray(j.measurements) || j.measurements.length > 20) return bad("\"measurements\" must be a list of at most 20 sets.");
+  if (!Array.isArray(j.measurements) || j.measurements.length > MAX_SETS) return bad("\"measurements\" must be a list of at most 20 sets.");
   const measurements: MeasurementSet[] = [];
   for (const m of j.measurements) {
     if (!m || typeof m !== "object") return bad("Each measurement set must be an object.");
@@ -92,12 +93,31 @@ export function compareMeasurements(sets: MeasurementSet[], regs: Registers): Co
 
 const list = (names: string[]) => names.map((n) => n.toUpperCase()).join(", ");
 
+/** Puts a set into a list: an empty one is filled first, the same set is kept only once, and a declaration holds at most 20. */
+export function addSet(sets: MeasurementSet[], set: MeasurementSet): { ok: true; sets: MeasurementSet[] } | { ok: false; why: string } {
+  const filled = sets.filter((s) => Object.values(s).some((v) => v?.trim()));
+  const key = (s: MeasurementSet) => JSON.stringify(REGISTER_NAMES.map((r) => s[r]?.trim().toLowerCase() || null));
+  if (filled.some((s) => key(s) === key(set))) return { ok: false, why: "That set is already in the form." };
+  if (filled.length >= MAX_SETS) return { ok: false, why: `A declaration holds at most ${MAX_SETS} sets.` };
+  return { ok: true, sets: [...filled, set] };
+}
+
+/** The declared set that shares the most fingerprints with the report, and the registers in which it differs. */
+function closest(sets: MeasurementSet[], regs: Registers) {
+  const scored = sets.map((set) => ({ set, equal: REGISTER_NAMES.filter((r) => set[r] && set[r] === regs[r]).length, off: REGISTER_NAMES.filter((r) => set[r] && set[r] !== regs[r]) }));
+  return scored.reduce((a, b) => (b.equal > a.equal ? b : a));
+}
+
 /** Item 6. Without a declaration nothing was compared, so it reads not checked, never not found. */
-export function judgeMeasurements(sets: MeasurementSet[] | null, regs: Registers): { state: Compared["state"]; note: string } {
+export function judgeMeasurements(sets: MeasurementSet[] | null, regs: Registers): { state: Compared["state"]; note: string; facts?: [string, string][] } {
   if (!sets) return { state: "not_checked", note: `Nothing to compare with: this host has no usable ${WELL_KNOWN}, the file format this site reads. The service may publish fingerprints elsewhere; nobody looked there. The signed ones are below.` };
   const c = compareMeasurements(sets, regs);
   if (c.state === "not_checked") return { state: c.state, note: "The service's declaration lists no fingerprints, so nothing was compared. The signed ones are below." };
-  if (c.state === "mismatch") return { state: c.state, note: "No declared set of fingerprints equals the signed ones." };
+  if (c.state === "mismatch") {
+    const near = closest(sets, regs);
+    const last = near.equal > 0 && near.off.length === 1 && near.off[0] === "rtmr3" ? " The closest set differs only in RTMR3, which can also differ between two machines that run the same application." : "";
+    return { state: c.state, note: `No declared set of fingerprints equals the signed ones.${last}`, facts: [["Declared sets", String(sets.length)], ...near.off.map((r): [string, string] => [`Declared ${r.toUpperCase()} (closest set)`, near.set[r]!])] };
+  }
   const only = c.equal.length === 1 && c.equal[0] === "mrtd" ? " MRTD alone covers what the machine starts with, not the application." : "";
   return { state: c.state, note: `Declared and equal to the signed ones: ${list(c.equal)}.${c.missing.length ? ` Not declared, so not compared: ${list(c.missing)}.` : ""}${only}` };
 }

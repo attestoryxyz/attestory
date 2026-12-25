@@ -19,6 +19,7 @@ const W = { team: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", service: "0x3C44
 const BASE = process.env.E2E_BASE ?? (LIVE ? "http://localhost:7520" : "http://localhost:7522");
 const ANVIL = "http://127.0.0.1:7521";
 const results = [];
+const errors = [];
 const ok = (name, cond, detail = "") => {
   results.push([cond ? "PASS" : "FAIL", name, detail]);
   console.log(cond ? "PASS" : "FAIL", name, detail);
@@ -88,7 +89,8 @@ async function actor(width = 1280, acct = W.service) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, acceptDownloads: true });
   if (acct) await ctx.addInitScript(wallet(acct));
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("pageerror", e.message));
+  page.on("pageerror", (e) => { errors.push(e.message); console.log("pageerror", e.message); });
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource|blocked by CORS/.test(m.text()) && (errors.push(m.text()), console.log("console error", m.text())));
   return { ctx, page };
 }
 const visibleConnect = (page) => page.locator("[data-testid=nav-connect]:visible").first();
@@ -183,6 +185,12 @@ if (LIVE) {
     await page.waitForFunction(() => /not on the public internet/.test(document.querySelector("[data-testid=item-endpoint]")?.textContent ?? ""), null, { timeout: 20000 });
     s = await states(page);
     ok("an internal address is refused and reads not checked", s.endpoint === "not_checked");
+    // GitHub sends this address on to raw.githubusercontent.com: a real redirect to another host.
+    await page.fill("#url", "https://github.com/attestoryxyz/attestory/raw/main/package.json");
+    await page.click("[data-testid=run-url]");
+    await page.waitForFunction(() => /passed the request on to another host, raw\.githubusercontent\.com/.test(document.querySelector("[data-testid=item-endpoint]")?.textContent ?? ""), null, { timeout: 20000 });
+    s = await states(page);
+    ok("an address that redirects to another host gets no credit for it", Object.values(s).every((x) => x === "not_checked"), JSON.stringify(s));
     for (const id of ["inference-tinfoil-sh", "enclave-trymaple-ai"]) {
       await page.click(`[data-testid=run-${id}]`);
       await page.waitForSelector("[data-testid=result]", { timeout: 40000, state: "detached" }).catch(() => undefined);
@@ -204,6 +212,31 @@ if (LIVE) {
     await ctx.close();
   }
   {
+    const { ctx, page } = await actor(1280, null);
+    await page.goto(BASE + "/declare", { waitUntil: "networkidle" });
+    await page.fill("#d-domain", "cloud-api.near.ai");
+    await page.fill("#d-end", "https://cloud-api.near.ai/v1/attestation/report?nonce={nonce}");
+    const file = async () => JSON.parse(await page.locator("[data-testid=declaration-file]").textContent());
+    const copy = async () => {
+      await page.click("[data-testid=copy-live]");
+      await page.waitForFunction(() => /Copied|Nothing was added|nothing to copy|could not be read/.test(document.querySelector("fieldset [role=status]")?.textContent ?? ""), null, { timeout: 40000 });
+      return page.locator("fieldset [role=status]").textContent();
+    };
+    ok("a set is copied from the live report", /as set 1/.test(await copy()) && Object.keys((await file()).measurements[0]).length === 5);
+    await page.check("[data-testid=skip-rtmr3]");
+    ok("a second set can leave RTMR3 out", /as set 2/.test(await copy()) && (await file()).measurements.length === 2 && !("rtmr3" in (await file()).measurements[1]));
+    ok("the same set is not added twice", /already in the form/.test(await copy()) && (await file()).measurements.length === 2);
+    await page.click("[data-testid=add-set]");
+    ok("an empty set is not written into the file", (await page.locator("[data-testid=set-3]").count()) === 1 && (await file()).measurements.length === 2);
+    await page.locator("[data-testid=set-3] input").first().fill("xyz");
+    ok("a wrong fingerprint is refused with the reason", /96 lower-case hex/.test(await page.locator("[data-testid=declare-why]").textContent()));
+    await page.click("[data-testid=remove-set-3]");
+    await page.click("[data-testid=remove-set-1]");
+    ok("sets can be removed", (await file()).measurements.length === 1 && !("rtmr3" in (await file()).measurements[0]));
+    ok("the form says that RTMR3 can differ between machines", /RTMR3 can differ between machines/.test(await page.locator("[data-testid=rtmr3-note]").textContent()));
+    await ctx.close();
+  }
+  {
     const { ctx, page } = await actor(390, null);
     await page.goto(BASE + "/", { waitUntil: "load" });
     await page.waitForTimeout(1500);
@@ -211,6 +244,26 @@ if (LIVE) {
     ok("phone home page: no block is still invisible 1.5 s after loading, without scrolling", hidden === 0, `${hidden} hidden`);
     const order = await page.evaluate(() => [...document.querySelectorAll("[data-reveal]")].filter((e) => e.getClientRects().length).map((e) => ({ y: e.getBoundingClientRect().top, t: e.querySelector("h2").textContent.trim() })).sort((a, b) => a.y - b.y).map((x) => x.t));
     ok("phone home page follows the reference's order", ["Check a live", "Services", "Intel platform", "Robinhood Chain", "What a card means", "Who signs what", "How it works", "Where the evidence", "Changes seen", "Do you run"].every((t, i) => order[i]?.startsWith(t)), order.join(" > "));
+    await ctx.close();
+  }
+  {
+    // The board as the server sends it, with only the count of unclear differences set by this test.
+    const { ctx, page } = await actor(390, null);
+    let unclear = 3;
+    await page.route("**/api/services", async (route) => {
+      const res = await route.fetch();
+      const board = await res.json();
+      board.notCounted = unclear ? [{ id: board.rows[0].id, host: board.rows[0].host, otherMachine: 0, unclear }] : [];
+      await route.fulfill({ response: res, json: board });
+    });
+    const card = async () => {
+      await page.goto(BASE + "/", { waitUntil: "networkidle" });
+      return page.locator("[data-testid=changes]").innerText();
+    };
+    ok("the home card mentions unclear differences", /3 more are unclear: only RTMR3 differed/.test(await card()));
+    ok("and it still fits a phone", (await clippedText(page, "a[href='/evidence#changes']")).length === 0);
+    unclear = 0;
+    ok("without unclear differences it says nothing about them", !/unclear/.test(await card()));
     await ctx.close();
   }
   {
@@ -279,6 +332,8 @@ if (LIVE) {
     ok("the last server check is readable without JavaScript", (await page.locator("[data-testid=last-result] [data-testid=item-intel-signature]").isVisible()) && (await page.locator("h1").isVisible()));
     await ctx.close();
   }
+  const health = await Promise.all(Array.from({ length: 80 }, () => fetch(BASE + "/api/health").then((r) => r.status)));
+  ok("80 health requests at once are all answered", health.every((x) => x === 200));
   const local = (await fetch(BASE + "/deploy")).status;
   ok("the owner's deploy page is gone", local === 404, String(local));
 } else {
@@ -369,6 +424,7 @@ if (LIVE) {
   ok("a stranger gets no answer button", (await o.page.locator("[data-testid^=reply-open]").count()) === 0);
 }
 
+ok("no page error and no console error in any run", errors.length === 0, [...new Set(errors)].slice(0, 3).join(" | "));
 await browser.close();
 const fails = results.filter((r) => r[0] === "FAIL").length;
 console.log(`\n${results.length - fails} passed, ${fails} failed`);

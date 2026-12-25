@@ -18,7 +18,7 @@ export function ServerLog() {
   if (!data) return <p className="prose-p mt-3">{error ?? "Reading the log."}</p>;
   return (
     <>
-      <p className="prose-p mt-1">{data.since ? `Kept since the server started, ${utc(data.since)}.` : "The newest reads, kept across restarts."} Addresses that visitors paste are never written down, and nothing says who asked.</p>
+      <p className="prose-p mt-1">{data.since ? `Kept since the server started, ${utc(data.since)}.` : "The newest reads, kept across restarts."} It holds reads of services, Intel and GitHub, not of the chain. Addresses that visitors paste are never written to this log, and nothing says who asked.</p>
       {data.entries.length === 0 ? <p className="prose-p mt-3">No outside reads yet.</p> : null}
       <ul className="mt-3 max-h-[520px] overflow-y-auto" tabIndex={0} aria-label="Server reads" data-testid="log">
         {data.entries.map((e, i) => (
@@ -36,11 +36,13 @@ export function ServerLog() {
 export function Changes() {
   const { data, error } = useJson<Board>("/api/services", 60_000);
   if (!data) return <p className="prose-p mt-3">{error ?? "Reading the history."}</p>;
-  const points = data.rows.reduce((a, r) => a + r.history.length, 0);
+  const machines = data.notCounted.filter((r) => r.otherMachine);
+  const unclear = data.notCounted.filter((r) => r.unclear);
   return (
     <>
-      <p className="prose-p mt-1">{points} checks in the history shown here. A difference is a fact, not a fault: services update their code.</p>
-      {data.changes.length === 0 ? <p className="prose-p mt-3">No difference between one check and the next so far.</p> : null}
+      <p className="prose-p mt-1" data-testid="changes-total">{data.changesTotal} {data.changesTotal === 1 ? "difference" : "differences"} between one check and the next, in {data.checksTotal.toLocaleString("en-US")} checks{data.changesTotal > data.changes.length ? `. The latest ${data.changes.length} are listed` : ""}. A difference is a fact, not a fault.</p>
+      {machines.length ? <p className="prose-p mt-2" data-testid="other-machine">Not counted: another machine answered, or the same one after a restart, with the same application hash. Seen at {machines.map((r) => `${r.host} (${r.otherMachine})`).join(", ")}.</p> : null}
+      {unclear.length ? <p className="prose-p mt-2" data-testid="unclear">Not counted either: only RTMR3 differed, and there is no application hash for one of the two checks, so it is unknown whether the code changed or another machine answered. The hash is kept since 25 Dec 2026, for reports with an event log. Seen at {unclear.map((r) => `${r.host} (${r.unclear})`).join(", ")}.</p> : null}
       <ul className="mt-2">
         {data.changes.map((c, i) => (
           <li key={i} className="flex flex-wrap justify-between gap-2 border-t border-line py-2 text-[14px]"><span><Link className="link" href={`/service/${c.id}`}>{c.host}</Link> · {c.what}</span><span className="text-muted">{utc(c.at)}</span></li>

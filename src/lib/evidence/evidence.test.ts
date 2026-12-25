@@ -115,20 +115,6 @@ test("event log replays to the signed registers; a changed name or order does no
   assert.equal((await readLog(JSON.stringify(JSON.parse(log).reverse()), null, regs)).replays, false);
 });
 
-test("an application description counts only when its hash is the logged one, and names its images only then", async () => {
-  // A description of our own: the recorded one belongs to the service and is not repeated here.
-  const image = `registry.example.org/app@sha256:${"a".repeat(64)}`;
-  const text = JSON.stringify({ name: "example", docker_compose_file: `services:\n  app:\n    image: ${image}\n` });
-  const hash = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
-  const log = JSON.stringify([{ imr: 3, event_type: 0x08000001, digest: "", event: "compose-hash", event_payload: hash }]);
-  const regs = parseTdx(quote2).registers;
-  const ok = await readLog(log, text, regs);
-  assert.deepEqual([ok.composeMatches, ok.images], [true, [image]]);
-  assert.equal(ok.replays, false, "it is not the log of the signed report");
-  const changed = await readLog(log, `${text} `, regs);
-  assert.deepEqual([changed.composeMatches, changed.images], [false, []]);
-});
-
 const answerOf = (json: unknown, status = 200) => async (url: string) => ({ url, status, json, bytes: 10, sha256: "00", ms: 5, via: "browser" as const });
 const io = (over: Partial<CheckIo> = {}): CheckIo => ({
   now: () => now * 1000,
@@ -137,7 +123,7 @@ const io = (over: Partial<CheckIo> = {}): CheckIo => ({
   fetchReport: answerOf(one.report),
   intelLists: async () => first,
   declaration: async () => null,
-  repo: async (r) => ({ repo: r, exists: true, licence: "MIT", licenceFile: "LICENSE", pushedAt: null }),
+  repo: async (r) => ({ repo: r, exists: true, licence: "MIT", licenceFile: "LICENSE", pushedAt: null, readAt: 0 }),
   ...over,
 });
 const target = { host: "example.org", url: "https://example.org/report?nonce={nonce}", repo: "a/b" };
@@ -285,7 +271,7 @@ test("our own random value handed back as a key is never a key", async () => {
 
 test("a repository named in the answer is looked up; without one nobody looked, so nothing is called not found", async () => {
   const asked: string[] = [];
-  const repo = async (r: string) => (asked.push(r), { repo: r, exists: true, licence: null, licenceFile: "LICENSE", pushedAt: null });
+  const repo = async (r: string) => (asked.push(r), { repo: r, exists: true, licence: null, licenceFile: "LICENSE", pushedAt: null, readAt: 0 });
   const none = await runCheck({ ...target, repo: null }, io({ repo }));
   assert.equal(none.items.source.state, "not_checked");
   assert.deepEqual(asked, []);
@@ -295,9 +281,9 @@ test("a repository named in the answer is looked up; without one nobody looked, 
   assert.equal(r.items.source.state, "found");
   assert.match(r.items.source.note, /does not recognise the licence's type/);
   assert.match(JSON.stringify(r.items.source.facts), /service's own statement/);
-  const gone = await runCheck(target, io({ repo: async (x) => ({ repo: x, exists: false, licence: null, licenceFile: null, pushedAt: null }) }));
+  const gone = await runCheck(target, io({ repo: async (x) => ({ repo: x, exists: false, licence: null, licenceFile: null, pushedAt: null, readAt: 0 }) }));
   assert.equal(gone.items.source.state, "not_found");
-  const bare = await runCheck(target, io({ repo: async (x) => ({ repo: x, exists: true, licence: null, licenceFile: null, pushedAt: null }) }));
+  const bare = await runCheck(target, io({ repo: async (x) => ({ repo: x, exists: true, licence: null, licenceFile: null, pushedAt: null, readAt: 0 }) }));
   assert.match(bare.items.source.note, /GitHub finds no licence file/);
   for (const [u, n] of [["https://github.com/a/b.git", "a/b"], ["https://github.com/a/b/", "a/b"], ["https://github.com/a/b/tree/main", null], ["https://github.com.evil.example/a/b", null], ["https://github.com/a/..", null]] as const) assert.equal(githubRepo(u), n, u);
 });

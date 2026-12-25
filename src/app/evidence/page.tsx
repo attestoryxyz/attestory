@@ -11,7 +11,7 @@ const SOURCES: [string, string][] = [
   ["Service reports", "Each listed service's own public address, shown on its card. Read directly by your browser when the service allows it, otherwise by our server."],
   ["Intel", "api.trustedservices.intel.com and certificates.trustedservices.intel.com. Passed on by our server and kept for at most one hour. Your browser checks Intel's signatures on them against the pinned root certificate."],
   ["Declarations", "/.well-known/attestory.json on the service's own domain, over https, without following redirects to other hosts."],
-  ["Repositories", "api.github.com, for the licence and the last push. Kept for one day."],
+  ["Repositories", "api.github.com, for the licence and the last push. Asked at most once a day per repository and within one hourly budget, of which each visitor gets a small part. When GitHub does not answer, its last answer of the past week is shown with its time."],
   ["Robinhood Chain", `Chain id ${CHAIN.id}, public RPC endpoints, read through this site's relay first.`],
   ["Verifier", "@phala/dcap-qvl 0.7.5, the JavaScript version, Apache-2.0."],
 ];
@@ -19,7 +19,7 @@ const SOURCES: [string, string][] = [
 export default function EvidencePage() {
   return (
     <div className="wrap">
-      <PageHead title="Evidence" lede="Everything this site says can be checked again without asking us." />
+      <PageHead title="Evidence" lede="The results that follow from a signed report can be worked out again without trusting us." />
       <div className="grid-gap">
         <section id="file-check" className="card scroll-mt-20">
           <h2 className="text-[20px]">Check an evidence file</h2>

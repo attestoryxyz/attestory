@@ -1,5 +1,5 @@
 import "server-only";
-import { rows, sameKey, historyOf, changesIn, FRESH_SEC, type Change, type HistoryPoint } from "@/lib/server/snapshot";
+import { rows, sameKey, historyOf, summarise, FRESH_SEC, type HistoryPoint, type Summary } from "@/lib/server/snapshot";
 import type { ListSays } from "@/lib/evidence/platform";
 import type { ReportKind } from "@/lib/evidence/parse";
 
@@ -17,7 +17,7 @@ export type BoardRow = {
   refreshing: boolean;
   history: HistoryPoint[];
 };
-export type Board = { freshSec: number; rows: BoardRow[]; changes: Change[] };
+export type Board = { freshSec: number; rows: BoardRow[] } & Summary;
 
 export async function board(): Promise<Board> {
   const list = await rows();
@@ -35,6 +35,6 @@ export async function board(): Promise<Board> {
   return {
     freshSec: FRESH_SEC,
     rows: out.map((r) => ({ ...r, history: r.history.slice(-48) })),
-    changes: out.flatMap((r) => changesIn(r.id, r.host, r.history)).sort((a, b) => b.at - a.at).slice(0, 12),
+    ...summarise(out),
   };
 }

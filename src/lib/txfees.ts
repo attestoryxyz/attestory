@@ -61,5 +61,5 @@ export function gasShortfall(balance: string | bigint, fees: TxFees, chainName: 
   const have = toBig(balance, "Balance");
   const need = maxGasCostWei(fees);
   if (have >= need) return null;
-  return `This wallet has ${formatEth(have)} ETH on ${chainName}; this step needs about ${formatEth(need)} ETH for gas, so the wallet was not opened. The free dry run still works without ETH.`;
+  return `This wallet has ${formatEth(have)} ETH on ${chainName}; this step needs about ${formatEth(need)} ETH for gas, so the wallet was not opened. Checking a service still works without ETH.`;
 }

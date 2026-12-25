@@ -54,10 +54,26 @@ function restConfig() {
   return url && token ? { url: url.replace(/\/$/, ""), token } : null;
 }
 
+const STORE_MS = 3_000;
+const STORE_REST_MS = 5_000;
+
 function redisStore(config: { url: string; token: string }): Store {
   let noScripts = false;
+  let restUntil = 0;
+  /** One request with a time limit. After a failure the store is left alone for a few seconds, so a dead one cannot slow every page. */
+  const send = async (init: RequestInit): Promise<Response> => {
+    if (Date.now() < restUntil) throw new Error("Redis did not answer a moment ago");
+    try {
+      const res = await fetch(`${config.url}/pipeline`, { ...init, signal: AbortSignal.timeout(STORE_MS) });
+      if (res.status >= 500) throw new Error(`Redis ${res.status}`);
+      return res;
+    } catch (e) {
+      restUntil = Date.now() + STORE_REST_MS;
+      throw e;
+    }
+  };
   const run = async <T>(...commands: (string | number)[][]): Promise<T[]> => {
-    const res = await fetch(`${config.url}/pipeline`, {
+    const res = await send({
       method: "POST",
       headers: { authorization: `Bearer ${config.token}`, "content-type": "application/json" },
       body: JSON.stringify(commands.map((c) => c.map(String))),

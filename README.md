@@ -9,7 +9,7 @@ Some services say they run inside a secure enclave, a part of a processor that e
 This repository is the working code behind https://attestory.xyz.
 
 - **What runs today.** Intel TDX reports are verified in the browser up to Intel's root certificate, with Intel's revocation lists and two of its patch lists, the standard one and the newest. The site also checks a fresh random value, the key inside the report, and the code fingerprints. Six public services have a card. Anyone can paste another address.
-- **What is read live.** The report comes from the service itself, the lists from Intel, the licence from GitHub's public API, and chain data from Robinhood Chain. Every outside read by the server is in an open log.
+- **What is read live.** The report comes from the service itself, the lists from Intel, the licence from GitHub's public API, and chain data from Robinhood Chain. The newest reads of services, Intel and GitHub are in an open log (200 kept, 60 shown); reads of the chain are not in it.
 - **What the contract does.** AttestoryRegistry keeps declarations, reports and answers side by side. It is deployed on Robinhood Chain at [`0x6241146c46339065c1e1de84538bc5f76ce2c6b6`](https://robinhoodchain.blockscout.com/address/0x6241146c46339065c1e1de84538bc5f76ce2c6b6?tab=contract) and its source is verified on Blockscout. Checks work without it.
 - **What is planned and not built.** GPU reports, AMD SEV-SNP and AWS Nitro verification, checks on a schedule, and verification inside the contract. These items read "not checked" today.
 - **What nothing here claims.** A valid report does not mean the code inside is good. Hardware enclaves have had vulnerabilities before. ATTESTORY is not affiliated with any listed service, and a card is valid only for the moment of the check.
@@ -47,15 +47,16 @@ forge test
 
 ### What was checked for this snapshot
 
-2026-12-23 (UTC), Node.js 25.8.2 and forge from Foundry with solc 0.8.30:
+2026-12-25 (UTC), Node.js 25.8.2 and forge from Foundry with solc 0.8.30:
 
-- `npm run typecheck` exit code 0, `npm test` 74 pass, 0 fail.
+- `npm run typecheck` and `npm run lint` exit code 0, `npm test` 98 pass, 0 fail.
 - `npm run build` completes with 17 static pages plus the routes that answer per request.
 - `forge test` 38 passed: 33 unit and fuzz, 5 invariant. On a local fork of Robinhood Chain, 2 more passed.
-- `scripts/e2e-browser.mjs` in Chrome: 48 checks passed against the running site with real services, 19 passed on a local fork of the chain (declare, report, answer, replace, and floods of entries by strangers).
-- Deployment on that local fork used 2,802,065 gas.
+- `scripts/e2e-browser.mjs` in Chrome: 61 checks passed against the site running locally with real services, 20 passed on a local fork of the chain (declare, report, answer, replace, and floods of entries by strangers).
+- npm reports 2 low findings, both in `elliptic` under the verifier library, with no fixed version yet. They are about making signatures; this site only checks them.
+- Deployment on that local fork used 2,802,065 gas. The contract has been on the public network since 2026-12-24 (see Contracts).
 
-Not run: a build of the Docker image, a real wallet extension (the browser tests use a stand-in), and any transaction on the public network.
+Not run: a build of the Docker image, a real wallet extension (the browser tests use a stand-in), and a declaration, report or answer on the public network. The workflow in `.github/workflows/tests.yml` has not run yet at the time of writing.
 
 ## Look at the site
 
@@ -73,7 +74,7 @@ Open http://localhost:7520. Checks work with no configuration. To write in the c
 |---|---|---|
 | AttestoryRegistry | [`0x6241146c46339065c1e1de84538bc5f76ce2c6b6`](https://robinhoodchain.blockscout.com/address/0x6241146c46339065c1e1de84538bc5f76ce2c6b6?tab=contract) | block 145341808 |
 
-Anyone can declare where a service's report is and what its code measures as, file the result of a check, and, after declaring for the same domain, answer a report. Every entry is tied to the address that wrote it and nothing is ever deleted. Entries can be looked up by address, so a flood of entries by others hides nobody's. A reporter can point an old report to a newer one. The contract has no owner, no admin, no fee and no upgrade, and it cannot receive or hold funds.
+Anyone can declare where a service's report is and what its code measures as, file the result of a check, and, after declaring for the same domain, answer a report. Every entry is tied to the address that wrote it and nothing is ever deleted. Entries can be looked up by address, so a flood of entries by others hides nobody's. A reporter can point an old report to a newer one. The contract has no owner, no admin, no fee and no upgrade. It has no function to take or return funds: do not send ETH or tokens to it, because they would be stuck there.
 
 ## Verify a deployment
 
@@ -97,14 +98,16 @@ The site offers to add it when you connect.
 
 ## Data sources and limits
 
-- **Service reports.** Read by your browser when the service allows it, otherwise by the server. Pasted addresses always go through the server: https only, public addresses only, pinned after one lookup, at most three redirects, 1.5 MB and 15 seconds.
+- **Service reports.** Read by your browser when the service allows it, otherwise by the server. Pasted addresses always go through the server: https only, public addresses only, pinned after one lookup, at most three redirects, 1.5 MB and 15 seconds. When another host answers after a redirect, the check stops there: its report is never credited to the address that was asked.
 - **Intel.** Certificates, revocation lists and patch lists are passed on by the server because Intel does not let browsers read them from other sites. They are signed by Intel, and the browser checks those signatures. Kept for one hour.
 - **Verifier.** [`@phala/dcap-qvl`](https://www.npmjs.com/package/@phala/dcap-qvl) 0.7.5, the JavaScript version.
 - **Patch status.** Intel's standard list commonly follows 12 months after a disclosure, so the newest list is read too. The item follows the standard list, and the card always repeats what the newest list says, each with its number and date.
+- **Changes between checks.** RTMR3 also measures which machine answered. Two checks with the same application hash are therefore not listed as a change when only RTMR3 differs. That hash is taken only from a log that replays to the signed registers, in which every RTMR3 row is a runtime event, and only from the part written at boot: dstack writes `compose-hash` before `boot-mr-done`, and whatever comes after `system-ready` is written by the application. A difference in another register is always listed, and so is a service that stops giving its hash. When only RTMR3 differs and a hash is missing, the difference is counted as unclear. Checks from before 25 Dec 2026 have no hash on record.
 - **Evidence files.** A loaded file is verified again: what follows from its raw report is worked out again, and the rest, such as the host and the time, is marked as the word of whoever made the file.
-- **GitHub.** Whether a repository is public, whether GitHub finds a licence file in it, and which type it recognises. Kept for one day.
+- **GitHub.** Whether a repository is public, whether GitHub finds a licence file in it, and which type it recognises. Asked at most once a day per repository, 28 reads an hour in total. One visitor can start at most 4 lookups an hour and one network 8; answers already kept cost nothing. When that is used up, the item stays "not checked" and says why. When GitHub does not answer, its last answer of the past week is shown with its time.
 - **Robinhood Chain.** Public RPC endpoints through the site's own relay, which never forwards a signed transaction.
-- When a source does not answer, the item reads "not checked" and numbers read "—".
+- When any other source does not answer, the item reads "not checked" and numbers read "—".
+- When the shared store does not answer, each server process counts requests and keeps its cache by itself until the store is back.
 - The server repeats its own checks when somebody opens the site and the last one is older than 15 minutes. There is no schedule.
 
 ## Token
@@ -127,7 +130,7 @@ $ATTESTORY is the ATTESTORY token on Robinhood Chain. Contract address: announce
 | `CLIENT_IP_HEADER` | The header in which your proxy puts the visitor's address. Works only with the variable above, and only if nobody can reach the server around the proxy | header name, for example `cf-connecting-ip` |
 | `TRUSTED_PROXY_HOPS` | Without `CLIENT_IP_HEADER`: which `x-forwarded-for` entry counts, from the right | whole number, default 1 |
 
-3. Check that `/` answers 200, `/api/health` answers JSON, and `/check` finishes a check.
+3. Check that `/` answers 200, `/api/health` answers JSON (`store` reads `ok`, `failing` or `none`), and `/check` finishes a check.
 4. For the contract, send the creation code and arguments in `src/lib/contracts/registry-code.json` from the wallet that should publish checklist 1. The constructor takes the item count and the hash of checklist 1. Put the address, block and transaction into `src/config/contracts.ts`, then run `npm run verify-deployment`.
 
 ## Contributing

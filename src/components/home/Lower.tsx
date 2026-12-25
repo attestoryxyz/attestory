@@ -30,7 +30,8 @@ const SOURCES = [
 ];
 
 export function LowerLeft({ board }: { board: Board | null }) {
-  const n = board?.changes.length ?? 0;
+  const n = board?.changesTotal ?? 0;
+  const unclear = board?.notCounted.reduce((sum, r) => sum + r.unclear, 0) ?? 0;
   const since = board?.rows.map((r) => r.history[0]?.t).filter((x): x is number => Boolean(x));
   return (
     <>
@@ -68,8 +69,9 @@ export function LowerLeft({ board }: { board: Board | null }) {
       </section>
       <Link href="/evidence#changes" className="card group relative block overflow-hidden" data-reveal>
         <h2 className="card-title">Changes seen</h2>
-        <p className="prose-p mt-1 max-w-[330px]" data-testid="changes">
-          {!board ? "Reading the check history." : n ? `${n} ${n === 1 ? "difference" : "differences"} between one check and the next.` : since?.length ? "No difference between checks so far." : "No history yet. It starts with the first check."}
+        <p className="prose-p mt-1 max-w-[330px] pr-[84px] sm:pr-0" data-testid="changes">
+          {!board ? "Reading the check history." : n ? `${n} ${n === 1 ? "difference" : "differences"} in ${board.checksTotal.toLocaleString("en-US")} checks. Another machine with the same application is not counted.` : since?.length ? "No difference between checks so far." : "No history yet. It starts with the first check."}
+          {unclear ? ` ${unclear} more ${unclear === 1 ? "is" : "are"} unclear: only RTMR3 differed, without an application hash to compare.` : ""}
         </p>
         <svg className="absolute -bottom-3 right-4 w-[92px] rotate-6 transition-transform duration-300 group-hover:-translate-y-2 group-hover:rotate-3" viewBox="0 0 92 84" aria-hidden="true">
           <rect width="92" height="84" rx="4" fill="var(--none-soft)" />

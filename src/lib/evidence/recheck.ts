@@ -38,6 +38,8 @@ export function readEvidence(json: unknown) {
   if (json.checklist !== CHECKLIST_VERSION) return bad("it uses another checklist");
   if (!text(json.host, 253) || !/^[a-z0-9.-]+$/i.test(json.host)) return bad("the host is unreadable");
   if (!text(json.checkedAt, 40) || Number.isNaN(Date.parse(json.checkedAt))) return bad("the time is unreadable");
+  const by = json.answeredBy;
+  if (by !== undefined && by !== null && (!text(by, 253) || !/^[a-z0-9.-]+$/i.test(by))) return bad("the host that answered is unreadable");
   const items = json.items;
   if (!isObject(items) || Object.keys(items).length !== CHECKLIST.length) return bad("it does not hold the nine items");
   const states = {} as Record<ItemId, ItemState>;
@@ -55,7 +57,7 @@ export function readEvidence(json: unknown) {
   const sets = json.declared === null ? null : Array.isArray(json.declared) && json.declared.length <= 20 && json.declared.every(isObject) ? (json.declared as MeasurementSet[]) : bad("the declaration is unreadable");
   const intel = isObject(json.intel) ? json.intel : null;
   const list = (v: unknown) => ({ number: isObject(v) && typeof v.number === "number" ? v.number : null, status: isObject(v) && text(v.status, 60) ? v.status : null });
-  return { host: json.host, checkedAt: json.checkedAt, states, quote, nonce, named, key: json.key === null ? null : key(json.key), registers, declared: sets, intel: { standard: list(intel?.standard), newest: list(intel?.newest) } };
+  return { host: json.host, answeredBy: by as string | null | undefined, checkedAt: json.checkedAt, states, quote, nonce, named, key: json.key === null ? null : key(json.key), registers, declared: sets, intel: { standard: list(intel?.standard), newest: list(intel?.newest) } };
 }
 
 /* The notes on a card speak about a request and a host. A file can support neither, so its notes speak only about the file. */
@@ -73,6 +75,9 @@ export async function recheck(json: unknown, intelLists: (fmspc: string, ca: "pl
   let open: string | null = null;
   let sameStandard = false;
   if (Date.parse(f.checkedAt) > nowMs + 600_000) problems.push("The time of the check lies in the future.");
+
+  // This site stops at a redirect to another host, so it never writes a report or a finding next to one.
+  if (f.answeredBy && f.answeredBy.toLowerCase() !== f.host.toLowerCase().replace(/\.$/, "") && (f.quote || f.states.endpoint !== "not_checked")) problems.push(`The file says that another host, ${f.answeredBy}, gave the answer. This site never credits such an answer to ${f.host}.`);
 
   if (!f.quote) {
     for (const id of FROM_REPORT) now[id] = { state: "not_checked", note: "The file holds no Intel report, so nothing can support a result here." };
@@ -120,7 +125,7 @@ export async function recheck(json: unknown, intelLists: (fmspc: string, ca: "pl
     const file = f.states[id];
     const line = (outcome: Outcome, note: string, state: ItemState | null = null): RecheckLine => ({ id, file, now: state, outcome, note });
     if (id === "rebuild" || id === "gpu") return file === "not_checked" ? line("same", "This site never checks this item.", "not_checked") : line("differs", "This site never checks this item, so it did not write this result.", "not_checked");
-    if (id === "endpoint") return f.quote && file !== "found" ? line("differs", "The file holds a report, yet says that none was found.", "found") : line("statement", "Which address answered, and with what, cannot be worked out again from the file.");
+    if (id === "endpoint") return f.quote && file !== "found" ? line("differs", "The file holds a report, yet says that none was found.", "found") : line("statement", `Which address answered, and with what, cannot be worked out again from the file.${f.answeredBy === undefined ? " This file is from before the site recorded it, so it does not say which host answered after redirects." : ""}`);
     if (id === "source") return line("statement", "What GitHub said at that time cannot be worked out again from the file.");
     const n = now[id];
     if (!n) return line("open", open ?? "Not worked out.");
