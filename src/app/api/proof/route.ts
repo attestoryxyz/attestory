@@ -1,5 +1,6 @@
 import { BRAND, CHAIN } from "@/config/brand";
 import { CONTRACT_FACTS, DEPLOYED, EVIDENCE_TXS, POWERS, REGISTRY, TEAM_REPORTERS, registryLive } from "@/config/contracts";
+import { FEE_WALLET, LAUNCH, TRADE_FEE_PERCENT } from "@/config/launch";
 import { SERVICES } from "@/config/services";
 import { allowPublic, tooMany } from "@/lib/guard";
 import { LIMITS, NOT_AFFILIATED, NOT_A_VERDICT } from "@/lib/copy";
@@ -28,6 +29,7 @@ export async function GET(request: Request) {
       services: SERVICES.map((s) => ({ host: s.host, url: s.url, repo: s.repo, repoNote: s.sourceNote })),
       checks,
       contract: { ...CONTRACT_FACTS, chain: { name: CHAIN.name, id: CHAIN.id }, deployed: registryLive(), address: REGISTRY || null, deployTx: DEPLOYED.deployTx || null, teamReporters: TEAM_REPORTERS, counts, powers: POWERS },
+      token: { address: BRAND.ca, launchTx: LAUNCH.tx, launchBlock: LAUNCH.block, opening: LAUNCH.opening, feeContract: LAUNCH.fees, feePercent: TRADE_FEE_PERCENT, feeWallet: FEE_WALLET, liquidityPosition: LAUNCH.positionId, liquidityOwner: "0x000000000000000000000000000000000000dEaD" },
       evidenceTxs: EVIDENCE_TXS,
       limits: LIMITS,
       log: "/api/log",

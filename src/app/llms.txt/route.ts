@@ -1,4 +1,5 @@
 import { BRAND, CHAIN, TOKEN } from "@/config/brand";
+import { FEE_WALLET, LAUNCH, TRADE_FEE_PERCENT, launched } from "@/config/launch";
 import { CONTRACT_FACTS, REGISTRY, registryLive, registrySentence } from "@/config/contracts";
 import { SERVICES } from "@/config/services";
 import { LIMITS, NOT_AFFILIATED, NOT_A_VERDICT } from "@/lib/copy";
@@ -26,7 +27,7 @@ ${NOT_AFFILIATED}
 ${CONTRACT_FACTS.name} on ${CHAIN.name} (chain id ${CHAIN.id}): ${registryLive() ? REGISTRY : "not deployed yet"}. ${registrySentence()}
 
 ## Token
-${BRAND.symbol}: ${TOKEN.isLive ? BRAND.ca : "does not exist yet"}. Nothing on the site needs it.
+${BRAND.symbol}: ${TOKEN.isLive ? BRAND.ca : "does not exist yet"}. Nothing on the site needs it.${launched() ? ` It trades in one Uniswap v4 pool with a ${TRADE_FEE_PERCENT}% fee on buys and sells, taken in ETH by AttestoryFees (${LAUNCH.fees}) for ${FEE_WALLET}. The liquidity position is burned.` : ""}
 
 ## Limits
 ${LIMITS.map((l) => `- ${l}`).join("\n")}

@@ -49,10 +49,10 @@ forge test
 
 2026-12-25 (UTC), Node.js 25.8.2 and forge from Foundry with solc 0.8.30:
 
-- `npm run typecheck` and `npm run lint` exit code 0, `npm test` 98 pass, 0 fail.
-- `npm run build` completes with 17 static pages plus the routes that answer per request.
-- `forge test` 38 passed: 33 unit and fuzz, 5 invariant. On a local fork of Robinhood Chain, 2 more passed.
-- `scripts/e2e-browser.mjs` in Chrome: 61 checks passed against the site running locally with real services, 20 passed on a local fork of the chain (declare, report, answer, replace, and floods of entries by strangers).
+- `npm run typecheck` and `npm run lint` exit code 0, `npm test` 100 pass, 0 fail.
+- `npm run build` completes with 19 static pages plus the routes that answer per request.
+- `forge test` 43 passed: 38 unit and fuzz, 5 invariant. On a local fork of Robinhood Chain, 13 more passed, 11 of them for the token launch.
+- `scripts/e2e-browser.mjs` in Chrome, before the token was added: 61 checks passed against the site running locally with real services, 20 passed on a local fork of the chain (declare, report, answer, replace, and floods of entries by strangers).
 - npm reports 2 low findings, both in `elliptic` under the verifier library, with no fixed version yet. They are about making signatures; this site only checks them.
 - Deployment on that local fork used 2,802,065 gas. The contract has been on the public network since 2026-12-24 (see Contracts).
 
@@ -112,7 +112,19 @@ The site offers to add it when you connect.
 
 ## Token
 
-$ATTESTORY is the ATTESTORY token on Robinhood Chain. Contract address: announced on https://attestory.xyz at launch. It has no promised value, and nothing on the site needs it. Its token features are a concept and none of them exists.
+$ATTESTORY is the ATTESTORY token on Robinhood Chain. Contract address: `0x985Ec791b938D1D63363f5f00210433C70FB02c5`. It has no promised value, and nothing on the site needs it.
+
+It was launched on 25 December 2026 in one transaction (`0x719ff608d1f08154cb971ef8e97c858bf765eaf49e24b7b09260ca360564167b`):
+
+| Contract | Address | What it does |
+|---|---|---|
+| `AttestoryToken` | `0x985Ec791b938D1D63363f5f00210433C70FB02c5` | Plain ERC-20, 1,000,000,000 fixed supply, no owner |
+| `AttestoryFees` | `0x238e78f8677288E7955931723c2d714cB23240Cc` | Uniswap v4 hook: takes 3% of the ETH side of every buy and sell for `0x5F26A7d59C06E9Fa9a969C42E3A089c5fc21De83`; no settings |
+| `AttestoryOpening` | `0x9143a3fdA8E8B7C2b6Bdd6D180402A2bfc74399e` | Did the launch; has no function that changes anything |
+
+The liquidity position (4583335) was minted to `0x000000000000000000000000000000000000dEaD`, so nobody can take it out. The launching wallet `0x6b35c1cAd4748FA711C427DE9dcdcd803BD9a3E0` made the first buy, 3.13% of the supply for 0.1 ETH. `node scripts/launch-kit.mjs --tx <launch transaction> --out <folder>` checks that the transaction carries this repository's code and writes the explorer's verification files.
+
+ Its token features are a concept and none of them exists.
 
 ## Deploy your own
 

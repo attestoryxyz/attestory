@@ -3,7 +3,7 @@
 // "not launched yet".
 
 /** Contract address of $ATTESTORY on Robinhood Chain. "TBA" until the token exists. */
-const CA: string = "TBA";
+const CA: string = "0x985Ec791b938D1D63363f5f00210433C70FB02c5";
 
 /** True once the domain serves this site. While false, pages carry noindex. The domain has served it since 24 Dec 2026. */
 export const DOMAIN_LIVE: boolean = true;
@@ -107,12 +107,13 @@ export function chartUrl(address: string): string | null {
 }
 
 /**
- * Where $ATTESTORY will be listed once it exists. ATTESTORY never needs the token: checking is free, and a report costs only gas.
+ * Where $ATTESTORY trades: its Uniswap v4 pool, opened on GMGN. The pool has a hook (AttestoryFees), and Uniswap's own site shows such
+ * pools only after a review. ATTESTORY never needs the token: checking is free, and a report costs only gas.
  */
 export const LAUNCHPAD = {
-  name: "Pons",
-  home: "https://ponsfamily.com/launchpad",
-  tokenUrl: (address: string) => `https://ponsfamily.com/launchpad/${address.toLowerCase()}`,
+  name: "GMGN",
+  home: "https://gmgn.ai/?chain=robinhood",
+  tokenUrl: (address: string) => `https://gmgn.ai/robinhood/token/${address.toLowerCase()}`,
 } as const;
 
 export function buyUrl(): string {
