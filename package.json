@@ -1,0 +1,43 @@
+{
+  "name": "attestory",
+  "license": "MIT",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "start": "next start -p 7520",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "NODE_OPTIONS=--conditions=react-server tsx --test src/lib/*.test.ts src/lib/**/*.test.ts",
+    "contracts:artifacts": "tsx scripts/contracts-artifacts.mts",
+    "assets": "node scripts/make-assets.mjs",
+    "verify-deployment": "node scripts/verify-deployment.mjs"
+  },
+  "dependencies": {
+    "@phala/dcap-qvl": "0.7.5",
+    "buffer": "^6.0.3",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "redis": "^6.3.0",
+    "server-only": "^0.0.1",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.5.3",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4",
+    "tsx": "^4.20.0",
+    "typescript": "^5"
+  },
+  "overrides": {
+    "ws": "^8.23.4",
+    "sharp": "^0.35.6"
+  }
+}
